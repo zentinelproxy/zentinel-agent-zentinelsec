@@ -155,7 +155,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.13.1.
+zentinel-modsec 0.14.0.
 
 ### Bundle
 
@@ -164,7 +164,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.6.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.6.1 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -176,7 +176,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.6.0
+VERSION=0.6.1
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -282,8 +282,8 @@ ModSecurity deployment. Proxy-side agent options are in the
 ## CRS conformance
 
 zentinel-modsec runs the OWASP CRS regression suite on every push. Its current
-result, from that repository: 4,979 of 5,184 runnable cases pass (96.0%,
-zentinel-modsec 0.13.1, at the CRS commit its CI pins). The corpus runs in `DetectionOnly` at paranoia level 4,
+result, from that repository: 5,060 of 5,184 runnable cases pass (97.6%,
+zentinel-modsec 0.14.0, at the CRS commit its CI pins). The corpus runs in `DetectionOnly` at paranoia level 4,
 as CRS documents it, so it measures whether rules **match**, not whether
 requests are **blocked**. Blocking with stock CRS is tested separately here:
 `crs_detects_attacks`, `crs_does_not_block_ordinary_traffic` and
