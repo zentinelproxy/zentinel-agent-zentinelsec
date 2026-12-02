@@ -726,7 +726,13 @@ impl ZentinelSecAgent {
         None
     }
 
-    /// Process a complete request through ZentinelSec
+    /// Process a complete request through ZentinelSec.
+    ///
+    /// Evaluating the rules on a request body is CPU work, over a millisecond
+    /// for a form body under CRS. Run directly on an async worker it held that
+    /// worker and the tasks queued behind it. On the multi-threaded runtime a
+    /// request with a body is evaluated under `block_in_place`, which first
+    /// hands the worker's queued tasks to another thread.
     async fn process_request(
         &self,
         correlation_id: &str,
@@ -736,7 +742,27 @@ impl ZentinelSecAgent {
         body: Option<&[u8]>,
     ) -> Result<Option<(u16, String, Vec<String>)>> {
         let engine = self.engine.read().await;
+        let evaluate = || Self::evaluate(&engine, correlation_id, method, uri, headers, body);
+        // A request without a body takes tens of microseconds, less than the
+        // hand-off costs, so it stays on the worker.
+        let has_body = body.is_some_and(|b| !b.is_empty());
+        match tokio::runtime::Handle::current().runtime_flavor() {
+            tokio::runtime::RuntimeFlavor::MultiThread if has_body => {
+                tokio::task::block_in_place(evaluate)
+            }
+            _ => evaluate(),
+        }
+    }
 
+    /// Run a request through the rules. Blocking; see [`Self::process_request`].
+    fn evaluate(
+        engine: &ZentinelSecEngine,
+        correlation_id: &str,
+        method: &str,
+        uri: &str,
+        headers: &HashMap<String, Vec<String>>,
+        body: Option<&[u8]>,
+    ) -> Result<Option<(u16, String, Vec<String>)>> {
         // Create a new transaction
         let mut tx = engine.modsec.new_transaction();
 
