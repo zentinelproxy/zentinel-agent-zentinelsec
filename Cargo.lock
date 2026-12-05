@@ -2923,7 +2923,7 @@ dependencies = [
 
 [[package]]
 name = "zentinel-agent-zentinelsec"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2966,9 +2966,9 @@ dependencies = [
 
 [[package]]
 name = "zentinel-modsec"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f26c223a2aa99729860fd4cae940d1ca787f575337c85f8ac47ac71f250257e6"
+checksum = "66a690d4017099ad00063dace669b2e76b41d15b63335abefe7326a46148a2bd"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",

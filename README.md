@@ -158,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.15.0.
+zentinel-modsec 0.16.0.
 
 ### Bundle
 
@@ -167,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.7.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.8.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -179,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.7.0
+VERSION=0.8.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -196,6 +196,23 @@ git clone https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 cd zentinel-agent-zentinelsec
 cargo build --release
 ```
+
+## Upgrading to 0.8.0
+
+0.8.0 is built on zentinel-modsec 0.16.0. Two changes can affect custom rules;
+stock CRS behaves as before (5,060 of 5,184 regression cases, unchanged):
+
+- `t:md5` and `t:sha1` now give the raw digest, as ModSecurity v3 does, not its
+  hex. A rule that compares their output with a hex string needs
+  `t:hexEncode` after them. CRS already writes `t:sha1,t:hexEncode`.
+- `SecRuleUpdateTargetByTag` and `SecRuleUpdateTargetByMsg` now take effect;
+  they were skipped before. A rule file that uses them, usually to exclude a
+  target such as `!ARGS:password` from the rules with a tag, inspects less
+  after upgrading, as intended.
+
+`t:sqlHexDecode` also follows v3 more closely, and a `ctl:` target exclusion
+that can remove nothing is reported at load. See the zentinel-modsec
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0160---2026-12-05).
 
 ## Upgrading to 0.7.0
 
