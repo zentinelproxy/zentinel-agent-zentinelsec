@@ -69,6 +69,9 @@ pub struct ZentinelSecConfig {
     pub body_inspection_enabled: bool,
     /// Maximum body size to inspect in bytes
     pub max_body_size: usize,
+    /// Block a request whose body is larger than `max_body_size` (413), in
+    /// block mode, instead of passing it on uninspected
+    pub block_oversized_body: bool,
     /// Enable response body inspection
     pub response_inspection_enabled: bool,
 }
@@ -81,6 +84,7 @@ impl Default for ZentinelSecConfig {
             exclude_paths: vec![],
             body_inspection_enabled: true,
             max_body_size: 1048576, // 1MB
+            block_oversized_body: false,
             response_inspection_enabled: false,
         }
     }
@@ -106,6 +110,9 @@ impl ZentinelSecConfig {
         }
         if self.max_body_size != other.max_body_size {
             keys.push("max-body-size");
+        }
+        if self.block_oversized_body != other.block_oversized_body {
+            keys.push("block-oversized-body");
         }
         if self.response_inspection_enabled != other.response_inspection_enabled {
             keys.push("response-inspection-enabled");
@@ -161,6 +168,9 @@ pub struct ZentinelSecConfigJson {
     /// Maximum body size to inspect in bytes
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_body_size: Option<usize>,
+    /// Block a body larger than `max-body-size` instead of passing it on
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_oversized_body: Option<bool>,
     /// Enable response body inspection
     #[serde(
         default,
@@ -243,6 +253,9 @@ impl ZentinelSecConfigJson {
                 return Err("`max-body-size` must be greater than 0".to_string());
             }
             config.max_body_size = max;
+        }
+        if let Some(block) = self.block_oversized_body {
+            config.block_oversized_body = block;
         }
         if let Some(response) = self.response_inspection_enabled {
             config.response_inspection_enabled = response;
@@ -529,6 +542,31 @@ fn sweep_stale_pending(pending: &mut HashMap<String, PendingTransaction>, now_ms
 }
 
 /// Block with 403 when inspection state is missing or invalid (fail-closed).
+/// The answer to a body larger than `max-body-size` under
+/// `block-oversized-body`: 413, since the request is refused for its size,
+/// not for anything found in it.
+fn oversized_body_response() -> AgentResponse {
+    AgentResponse::block(413, Some("Payload Too Large".to_string()))
+        .add_response_header(HeaderOp::Set {
+            name: "X-WAF-Blocked".to_string(),
+            value: "true".to_string(),
+        })
+        .add_response_header(HeaderOp::Set {
+            name: "X-WAF-Message".to_string(),
+            value: "Request body too large to inspect".to_string(),
+        })
+        .with_audit(AuditMetadata {
+            tags: vec![
+                "zentinelsec".to_string(),
+                "blocked".to_string(),
+                "oversized-body".to_string(),
+            ],
+            rule_ids: vec![],
+            reason_codes: vec!["body larger than max-body-size".to_string()],
+            ..Default::default()
+        })
+}
+
 fn fail_closed_block_response(correlation_id: &str, reason: &str) -> AgentResponse {
     warn!(
         correlation_id = correlation_id,
@@ -1148,12 +1186,13 @@ impl AgentHandlerV2 for ZentinelSecAgent {
     async fn on_request_body_chunk(&self, event: RequestBodyChunkEvent) -> AgentResponse {
         let correlation_id = &event.correlation_id;
 
-        let (body_inspection_enabled, block_mode, max_body_size) = {
+        let (body_inspection_enabled, block_mode, max_body_size, block_oversized_body) = {
             let engine = self.engine.read().await;
             (
                 engine.config.body_inspection_enabled,
                 engine.config.block_mode,
                 engine.config.max_body_size,
+                engine.config.block_oversized_body,
             )
         };
         // With inspection turned off nothing is parked, and the proxy may
@@ -1219,10 +1258,32 @@ impl AgentHandlerV2 for ZentinelSecAgent {
         }
 
         if tx.body.data.len() + chunk.len() > max_body_size {
-            debug!(
-                correlation_id = correlation_id,
-                "Body exceeds max size, skipping inspection"
-            );
+            if block_oversized_body && block_mode {
+                // Refused by configuration (`block-oversized-body`): a body
+                // the agent will not inspect does not reach the upstream.
+                pending.remove(correlation_id);
+                drop(pending);
+                self.requests_blocked.fetch_add(1, Ordering::Relaxed);
+                self.requests_allowed.fetch_sub(1, Ordering::Relaxed);
+                info!(
+                    correlation_id = correlation_id,
+                    max_body_size = max_body_size,
+                    "Request blocked by ZentinelSec: body larger than max-body-size"
+                );
+                return oversized_body_response();
+            }
+            if block_oversized_body {
+                info!(
+                    correlation_id = correlation_id,
+                    max_body_size = max_body_size,
+                    "Body larger than max-body-size; detect-only mode, passing it on uninspected"
+                );
+            } else {
+                debug!(
+                    correlation_id = correlation_id,
+                    "Body exceeds max size, skipping inspection"
+                );
+            }
             // Allowed by configuration (`max-body-size`). Free what was
             // buffered and keep the entry as a marker until the last chunk.
             tx.inspection_skipped = true;
@@ -1908,6 +1969,98 @@ mod tests {
             .on_response_headers(response_started("excl-get"))
             .await;
         assert_eq!(agent.pending_count().await, 0);
+    }
+
+    /// An agent whose `max-body-size` is 16 bytes.
+    fn test_agent_small_body(
+        block_mode: bool,
+        block_oversized_body: bool,
+    ) -> (tempfile::TempDir, ZentinelSecAgent) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("rules.conf"), BODY_RULE).unwrap();
+        let config = ZentinelSecConfig {
+            rules_paths: vec![dir.path().join("rules.conf").display().to_string()],
+            block_mode,
+            max_body_size: 16,
+            block_oversized_body,
+            ..Default::default()
+        };
+        (dir, ZentinelSecAgent::new(config).unwrap())
+    }
+
+    /// Sends the headers of a POST, then a body in two chunks of 10 bytes, so
+    /// that the second passes a `max-body-size` of 16. Returns both answers.
+    async fn send_oversized_body(
+        agent: &ZentinelSecAgent,
+        id: &str,
+    ) -> (AgentResponse, AgentResponse) {
+        use zentinel_agent_protocol::v2::AgentHandlerV2;
+
+        let headers = agent
+            .on_request_headers(test_headers_event(id, "POST", "/upload", HashMap::new()))
+            .await;
+        assert!(matches!(headers.decision, Decision::Allow));
+        let first = agent
+            .on_request_body_chunk(test_body_chunk_event(id, b"UNION SELE", false))
+            .await;
+        let second = agent
+            .on_request_body_chunk(test_body_chunk_event(id, b"CT 1234567", true))
+            .await;
+        (first, second)
+    }
+
+    /// By default a body larger than `max-body-size` is passed on uninspected.
+    #[tokio::test]
+    async fn test_oversized_body_is_allowed_by_default() {
+        let (_dir, agent) = test_agent_small_body(true, false);
+        let (first, second) = send_oversized_body(&agent, "big-default").await;
+        assert!(matches!(first.decision, Decision::Allow));
+        assert!(matches!(second.decision, Decision::Allow));
+        assert_eq!(agent.pending_count().await, 0);
+    }
+
+    /// With `block-oversized-body` in block mode the body is refused with 413
+    /// at the chunk that passes the limit, and nothing is left behind.
+    #[tokio::test]
+    async fn test_oversized_body_is_blocked_when_configured() {
+        let (_dir, agent) = test_agent_small_body(true, true);
+        let (first, second) = send_oversized_body(&agent, "big-block").await;
+        assert!(matches!(first.decision, Decision::Allow));
+        assert!(
+            matches!(second.decision, Decision::Block { status: 413, .. }),
+            "got {:?}",
+            second.decision
+        );
+        assert!(second.audit.tags.contains(&"oversized-body".to_string()));
+        assert_eq!(agent.pending_count().await, 0);
+        assert_eq!(agent.requests_blocked.load(Ordering::Relaxed), 1);
+        assert_eq!(agent.requests_allowed.load(Ordering::Relaxed), 0);
+    }
+
+    /// Detect-only mode never blocks, `block-oversized-body` included.
+    #[tokio::test]
+    async fn test_oversized_body_is_allowed_in_detect_only_mode() {
+        let (_dir, agent) = test_agent_small_body(false, true);
+        let (first, second) = send_oversized_body(&agent, "big-detect").await;
+        assert!(matches!(first.decision, Decision::Allow));
+        assert!(matches!(second.decision, Decision::Allow));
+        assert_eq!(agent.pending_count().await, 0);
+    }
+
+    #[test]
+    fn test_block_oversized_body_in_config_block() {
+        let base = ZentinelSecConfig::default();
+        let block = ZentinelSecConfigJson::from_value(serde_json::json!({
+            "block-oversized-body": true
+        }))
+        .unwrap();
+        let config = block.apply_to(&base).unwrap();
+        assert!(config.block_oversized_body);
+        assert_eq!(base.changed_keys(&config), vec!["block-oversized-body"]);
+        assert!(ZentinelSecConfigJson::from_value(serde_json::json!({
+            "block-oversized-body": "yes"
+        }))
+        .is_err());
     }
 
     /// Detect-only never blocks: not the body of a request detected at the
