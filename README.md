@@ -44,7 +44,9 @@ behavior.
 >   detection, and the blocking evaluation in rule 949110, is phase 2, so an
 >   attack in the query string of a `GET` passed. Fixed in 0.4.0.
 > - A body larger than `--max-body-size` is passed on uninspected, unless
->   `--block-oversized-body` is set (0.6.5 and later).
+>   `--block-oversized-body` is set (0.6.5 and later). From 0.7.0 the same
+>   holds for a body larger than a `SecRequestBodyLimit` in the rules that has
+>   no `SecRequestBodyLimitAction`; the agent warns about such a limit at load.
 > - `--response-inspection` is accepted but response bodies are not inspected.
 > - The agent listens on gRPC only; there is no Unix-socket mode.
 > - Up to 0.5.0, with the CRS at blocking paranoia level 3, attacks were not
@@ -156,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.14.2.
+zentinel-modsec 0.15.0.
 
 ### Bundle
 
@@ -165,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.6.5 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.7.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -177,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.6.5
+VERSION=0.7.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -195,6 +197,26 @@ cd zentinel-agent-zentinelsec
 cargo build --release
 ```
 
+## Upgrading to 0.7.0
+
+0.7.0 is built on zentinel-modsec 0.15.0, in which body directives that used to
+be ignored take effect. Check your rule files (usually a copy of
+`modsecurity.conf-recommended`) for these:
+
+- `SecRequestBodyAccess Off` now turns request body inspection off.
+- `SecRequestBodyLimit` now applies. With `SecRequestBodyLimitAction Reject` a
+  larger body is refused with 403; with `ProcessPartial` only the part within
+  the limit is inspected; with no action the body is not inspected at all and
+  the request is allowed, unless `--block-oversized-body` is set. Set an
+  action whenever you set a limit.
+
+The agent does not inspect response bodies, so `SecResponseBodyAccess` and
+`SecResponseBodyMimeType` change nothing here. Other changes in zentinel-modsec
+0.15.0 follow ModSecurity v3 more closely: the names reported for count
+targets, `status` on `redirect` and `drop`, and an `allow` scope other than
+`phase` or `request`, which now fails the load. See its
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0150---2026-12-05).
+
 ## Configuration
 
 The agent is configured with command-line flags or environment variables,
@@ -211,7 +233,7 @@ this agent 0.4.1 or later (built on `zentinel-agent-protocol` 0.6.51; the
 | `--exclude-paths` | `ZENTINELSEC_EXCLUDE_PATHS` | none | Comma-separated path prefixes that skip inspection |
 | `--body-inspection` | `ZENTINELSEC_BODY_INSPECTION` | `true` | Inspect request bodies |
 | `--max-body-size` | `ZENTINELSEC_MAX_BODY_SIZE` | `1048576` | Largest body inspected, in bytes; larger bodies pass uninspected unless `--block-oversized-body` is set |
-| `--block-oversized-body` | `ZENTINELSEC_BLOCK_OVERSIZED_BODY` | `false` | Refuse a body larger than `--max-body-size` with 413 instead of passing it on uninspected. Only in block mode; detect-only mode logs it and allows it |
+| `--block-oversized-body` | `ZENTINELSEC_BLOCK_OVERSIZED_BODY` | `false` | Refuse a body larger than `--max-body-size`, or than a `SecRequestBodyLimit` without a limit action (0.7.0 and later), with 413 instead of passing it on uninspected. Only in block mode; detect-only mode logs it and allows it |
 | `--response-inspection` | `ZENTINELSEC_RESPONSE_INSPECTION` | `false` | Accepted, not implemented |
 | `-v`, `--verbose` | `ZENTINELSEC_VERBOSE` | `false` | Debug logging |
 
