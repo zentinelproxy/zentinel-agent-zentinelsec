@@ -420,6 +420,20 @@ impl ZentinelSecEngine {
             "ZentinelSec engine initialized"
         );
 
+        // Under a request body limit without a limit action the engine drops
+        // an oversized body without an intervention (ModSecurity v3 does the
+        // same). The agent hands it the whole body at once, so such a body
+        // is not inspected at all; say so once, at load.
+        let limits = modsec.ruleset().body_config();
+        if limits.request_limit > 0 && limits.request_limit_action.is_none() {
+            warn!(
+                limit = limits.request_limit,
+                block_oversized_body = config.block_oversized_body,
+                "SecRequestBodyLimit is set without SecRequestBodyLimitAction: a larger body is \
+                 not inspected, and is allowed unless block-oversized-body is set"
+            );
+        }
+
         if strict && modsec.rule_count() == 0 {
             anyhow::bail!("the configured rule files contain no rules");
         }
@@ -545,6 +559,9 @@ fn sweep_stale_pending(pending: &mut HashMap<String, PendingTransaction>, now_ms
 /// The answer to a body larger than `max-body-size` under
 /// `block-oversized-body`: 413, since the request is refused for its size,
 /// not for anything found in it.
+/// What the agent says about a body it refuses for its size.
+const OVERSIZED_BODY_MESSAGE: &str = "Request body too large to inspect";
+
 fn oversized_body_response() -> AgentResponse {
     AgentResponse::block(413, Some("Payload Too Large".to_string()))
         .add_response_header(HeaderOp::Set {
@@ -553,7 +570,7 @@ fn oversized_body_response() -> AgentResponse {
         })
         .add_response_header(HeaderOp::Set {
             name: "X-WAF-Message".to_string(),
-            value: "Request body too large to inspect".to_string(),
+            value: OVERSIZED_BODY_MESSAGE.to_string(),
         })
         .with_audit(AuditMetadata {
             tags: vec![
@@ -851,6 +868,25 @@ impl ZentinelSecAgent {
         // meant no GET was ever blocked under stock CRS.
         if let Some(body_data) = body {
             if !body_data.is_empty() {
+                // A body over `SecRequestBodyLimit` with no limit action would
+                // be dropped by the engine without an intervention, so none of
+                // it is inspected. It is refused like a body over
+                // `max-body-size` when `block-oversized-body` is set.
+                let limits = engine.modsec.ruleset().body_config();
+                if limits.request_access
+                    && limits.request_limit > 0
+                    && limits.request_limit_action.is_none()
+                    && body_data.len() > limits.request_limit
+                {
+                    if engine.config.block_oversized_body {
+                        return Ok(Some((413, OVERSIZED_BODY_MESSAGE.to_string(), Vec::new())));
+                    }
+                    info!(
+                        correlation_id = correlation_id,
+                        limit = limits.request_limit,
+                        "Body larger than SecRequestBodyLimit with no limit action; not inspected"
+                    );
+                }
                 tx.append_request_body(body_data)
                     .map_err(|e| anyhow::anyhow!("append_request_body failed: {}", e))?;
             }
@@ -2045,6 +2081,84 @@ mod tests {
         assert!(matches!(first.decision, Decision::Allow));
         assert!(matches!(second.decision, Decision::Allow));
         assert_eq!(agent.pending_count().await, 0);
+    }
+
+    /// An agent in block mode with `rules`, which set a request body limit.
+    fn test_agent_body_limit(
+        rules: &str,
+        block_oversized_body: bool,
+    ) -> (tempfile::TempDir, ZentinelSecAgent) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("rules.conf"), rules).unwrap();
+        let config = ZentinelSecConfig {
+            rules_paths: vec![dir.path().join("rules.conf").display().to_string()],
+            block_oversized_body,
+            ..Default::default()
+        };
+        (dir, ZentinelSecAgent::new(config).unwrap())
+    }
+
+    /// Sends a POST whose body, `UNION SELECT 1`, is 14 bytes, in one chunk.
+    async fn send_union_select(agent: &ZentinelSecAgent, id: &str) -> AgentResponse {
+        use zentinel_agent_protocol::v2::AgentHandlerV2;
+
+        let headers = agent
+            .on_request_headers(test_headers_event(id, "POST", "/submit", HashMap::new()))
+            .await;
+        assert!(matches!(headers.decision, Decision::Allow));
+        agent
+            .on_request_body_chunk(test_body_chunk_event(id, b"UNION SELECT 1", true))
+            .await
+    }
+
+    /// Under `SecRequestBodyLimit` without a limit action the engine drops a
+    /// larger body without an intervention, as ModSecurity v3 does: the
+    /// body is not inspected and the request is allowed.
+    #[tokio::test]
+    async fn test_body_over_rule_limit_without_action_is_not_inspected() {
+        let rules = format!("SecRequestBodyLimit 8\n{BODY_RULE}");
+        let (_dir, agent) = test_agent_body_limit(&rules, false);
+        let response = send_union_select(&agent, "limit-default").await;
+        assert!(matches!(response.decision, Decision::Allow));
+        assert_eq!(agent.pending_count().await, 0);
+    }
+
+    /// `block-oversized-body` refuses that body with 413 instead.
+    #[tokio::test]
+    async fn test_body_over_rule_limit_is_blocked_when_configured() {
+        let rules = format!("SecRequestBodyLimit 8\n{BODY_RULE}");
+        let (_dir, agent) = test_agent_body_limit(&rules, true);
+        let response = send_union_select(&agent, "limit-block").await;
+        assert!(
+            matches!(response.decision, Decision::Block { status: 413, .. }),
+            "got {:?}",
+            response.decision
+        );
+        assert_eq!(agent.pending_count().await, 0);
+    }
+
+    /// With `SecRequestBodyLimitAction Reject` the engine itself refuses the
+    /// body, whatever `block-oversized-body` says; a body under the limit is
+    /// inspected as usual.
+    #[tokio::test]
+    async fn test_body_limit_with_reject_is_enforced_by_the_engine() {
+        let rules = format!("SecRequestBodyLimit 8\nSecRequestBodyLimitAction Reject\n{BODY_RULE}");
+        let (_dir, agent) = test_agent_body_limit(&rules, false);
+        let response = send_union_select(&agent, "limit-reject").await;
+        assert!(
+            matches!(response.decision, Decision::Block { status: 403, .. }),
+            "got {:?}",
+            response.decision
+        );
+
+        let rules = format!("SecRequestBodyLimit 64\n{BODY_RULE}");
+        let (_dir, agent) = test_agent_body_limit(&rules, true);
+        let response = send_union_select(&agent, "under-limit").await;
+        assert!(
+            matches!(response.decision, Decision::Block { status: 403, .. }),
+            "a body under the limit is inspected: got {:?}",
+            response.decision
+        );
     }
 
     #[test]
