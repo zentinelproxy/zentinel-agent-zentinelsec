@@ -43,7 +43,8 @@ behavior.
 > - Up to 0.3.0, phase 2 rules ran only when a request had a body. Most CRS
 >   detection, and the blocking evaluation in rule 949110, is phase 2, so an
 >   attack in the query string of a `GET` passed. Fixed in 0.4.0.
-> - A body larger than `--max-body-size` is passed on uninspected.
+> - A body larger than `--max-body-size` is passed on uninspected, unless
+>   `--block-oversized-body` is set (0.6.5 and later).
 > - `--response-inspection` is accepted but response bodies are not inspected.
 > - The agent listens on gRPC only; there is no Unix-socket mode.
 > - Up to 0.5.0, with the CRS at blocking paranoia level 3, attacks were not
@@ -209,7 +210,8 @@ this agent 0.4.1 or later (built on `zentinel-agent-protocol` 0.6.51; the
 | `--block-mode` | `ZENTINELSEC_BLOCK_MODE` | `true` | Block on an intervention; `false` is detect-only |
 | `--exclude-paths` | `ZENTINELSEC_EXCLUDE_PATHS` | none | Comma-separated path prefixes that skip inspection |
 | `--body-inspection` | `ZENTINELSEC_BODY_INSPECTION` | `true` | Inspect request bodies |
-| `--max-body-size` | `ZENTINELSEC_MAX_BODY_SIZE` | `1048576` | Largest body inspected, in bytes; larger bodies pass uninspected |
+| `--max-body-size` | `ZENTINELSEC_MAX_BODY_SIZE` | `1048576` | Largest body inspected, in bytes; larger bodies pass uninspected unless `--block-oversized-body` is set |
+| `--block-oversized-body` | `ZENTINELSEC_BLOCK_OVERSIZED_BODY` | `false` | Refuse a body larger than `--max-body-size` with 413 instead of passing it on uninspected. Only in block mode; detect-only mode logs it and allows it |
 | `--response-inspection` | `ZENTINELSEC_RESPONSE_INSPECTION` | `false` | Accepted, not implemented |
 | `-v`, `--verbose` | `ZENTINELSEC_VERBOSE` | `false` | Debug logging |
 
@@ -247,8 +249,8 @@ agents {
 
 Keys: `rules-paths` (alias `rules`), `block-mode`, `exclude-paths`,
 `body-inspection-enabled` (alias `body-inspection`), `max-body-size`,
-`response-inspection-enabled` (alias `response-inspection`). A list may be a
-single value.
+`block-oversized-body`, `response-inspection-enabled` (alias
+`response-inspection`). A list may be a single value.
 
 The proxy sends this block on every connection it opens to the agent: once per
 pooled connection at startup and again on every reconnect. The agent applies

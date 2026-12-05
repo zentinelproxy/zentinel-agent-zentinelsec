@@ -42,6 +42,15 @@ struct Args {
     #[arg(long, default_value = "1048576", env = "ZENTINELSEC_MAX_BODY_SIZE")]
     max_body_size: usize,
 
+    /// Block a request whose body is larger than --max-body-size (413), in
+    /// block mode, instead of passing it on uninspected
+    #[arg(
+        long,
+        default_value = "false",
+        env = "ZENTINELSEC_BLOCK_OVERSIZED_BODY"
+    )]
+    block_oversized_body: bool,
+
     /// Enable response body inspection
     #[arg(long, default_value = "false", env = "ZENTINELSEC_RESPONSE_INSPECTION")]
     response_inspection: bool,
@@ -65,6 +74,7 @@ impl Args {
             exclude_paths,
             body_inspection_enabled: self.body_inspection,
             max_body_size: self.max_body_size,
+            block_oversized_body: self.block_oversized_body,
             response_inspection_enabled: self.response_inspection,
         }
     }
@@ -142,6 +152,7 @@ async fn main() -> Result<()> {
         body_inspection = config.body_inspection_enabled,
         response_inspection = config.response_inspection_enabled,
         max_body_size = config.max_body_size,
+        block_oversized_body = config.block_oversized_body,
         "Configuration loaded"
     );
 
