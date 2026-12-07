@@ -56,6 +56,52 @@ const PENDING_SWEEP_INTERVAL_MS: u64 = 1_000;
 
 use zentinel_modsec::ModSecurity;
 
+/// ModSecurity v3's `unicode.mapping`, which its recommended configuration
+/// loads with `SecUnicodeMapFile unicode.mapping 20127` so that
+/// `t:urlDecodeUni` decodes a `%uXXXX` escape to the character it stands for
+/// (`%u2019` to an apostrophe). Without a map the engine keeps only the low
+/// byte, as v3 does. The file is ModSecurity's, under the Apache License 2.0.
+const UNICODE_MAPPING: &str = include_str!("unicode.mapping");
+
+/// The code page of [`UNICODE_MAPPING`] that ModSecurity's recommended
+/// configuration selects (US-ASCII).
+const UNICODE_CODE_PAGE: u32 = 20127;
+
+/// Write [`UNICODE_MAPPING`] to a temporary file for the rule set being
+/// built. The engine reads the map while it loads the rules, so the file only
+/// has to outlive that. `None`, with a warning, when it cannot be written or
+/// its path cannot be a directive argument; `t:urlDecodeUni` then keeps the
+/// low byte.
+fn write_unicode_map() -> Option<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let written = tempfile::Builder::new()
+        .prefix("zentinelsec-unicode-")
+        .suffix(".mapping")
+        .tempfile()
+        .and_then(|mut file| {
+            file.write_all(UNICODE_MAPPING.as_bytes())?;
+            file.flush()?;
+            Ok(file)
+        });
+    match written {
+        Ok(file) if !file.path().to_string_lossy().contains(char::is_whitespace) => Some(file),
+        Ok(file) => {
+            warn!(
+                path = %file.path().display(),
+                "The temporary directory's path has whitespace; t:urlDecodeUni uses no unicode map"
+            );
+            None
+        }
+        Err(error) => {
+            warn!(
+                %error,
+                "Could not write the unicode map to the temporary directory; t:urlDecodeUni uses no unicode map"
+            );
+            None
+        }
+    }
+}
+
 /// ZentinelSec configuration
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZentinelSecConfig {
@@ -367,6 +413,18 @@ impl ZentinelSecEngine {
 
         // Always enable the rule engine
         rules_content.push_str("SecRuleEngine On\n");
+
+        // Load ModSecurity's unicode map, as its recommended configuration
+        // does. It comes before the rule files, so one of them that names its
+        // own `SecUnicodeMapFile` replaces it (the last one applies).
+        let unicode_map = write_unicode_map();
+        if let Some(file) = &unicode_map {
+            rules_content.push_str(&format!(
+                "SecUnicodeMapFile {} {}\n",
+                file.path().display(),
+                UNICODE_CODE_PAGE
+            ));
+        }
 
         // Resolve the configured patterns ourselves so a path that cannot be
         // read is reported against the pattern that produced it, and so the
@@ -1460,6 +1518,47 @@ mod tests {
 
         // Should not block clean requests
         assert!(tx.intervention().is_none());
+    }
+
+    /// Builds an engine from one rule file and reports whether `uri` is blocked.
+    fn blocks(rules: &str, uri: &str) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("rules.conf"), rules).unwrap();
+        let config = ZentinelSecConfig {
+            rules_paths: vec![dir.path().join("rules.conf").display().to_string()],
+            ..Default::default()
+        };
+        let engine = ZentinelSecEngine::new(config).unwrap();
+        let mut tx = engine.modsec.new_transaction();
+        tx.process_uri(uri, "GET", "HTTP/1.1").unwrap();
+        tx.process_request_headers().unwrap();
+        tx.intervention().is_some()
+    }
+
+    /// The bundled map decodes `%u2019` to an apostrophe, as ModSecurity v3
+    /// with its recommended configuration does; without it, the engine keeps
+    /// the low byte (0x19).
+    #[test]
+    fn test_unicode_map_is_loaded() {
+        let rule =
+            "SecRule ARGS \"@contains '\" \"id:1,phase:1,deny,status:403,t:none,t:urlDecodeUni\"\n";
+        assert!(blocks(rule, "/?q=a%u2019b"));
+        assert!(!blocks(rule, "/?q=ab"));
+    }
+
+    /// A rule file's own `SecUnicodeMapFile` comes after the bundled one, so
+    /// it applies: a code page of 0 means no map, so `%u2019` keeps its low byte.
+    #[test]
+    fn test_rule_file_unicode_map_replaces_bundled_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("unicode.mapping");
+        fs::write(&map, UNICODE_MAPPING).unwrap();
+        let rules = format!(
+            "SecUnicodeMapFile {} 0\n\
+             SecRule ARGS \"@contains '\" \"id:1,phase:1,deny,status:403,t:none,t:urlDecodeUni\"\n",
+            map.display()
+        );
+        assert!(!blocks(&rules, "/?q=a%u2019b"));
     }
 
     #[test]

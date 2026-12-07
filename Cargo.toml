@@ -1,6 +1,6 @@
 [package]
 name = "zentinel-agent-zentinelsec"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 rust-version = "1.94.1"
 authors = ["Zentinel Contributors"]
@@ -31,7 +31,10 @@ zentinel-common = "0.6.69"
 # User-Agents are no longer flagged under CRS 942100 (zentinel-modsec#84).
 # 0.4.0 kept only the last setvar of a rule (zentinel-modsec#47); 0.3.0 and
 # earlier deny every request under stock CRS (zentinel-modsec#29).
-zentinel-modsec = "0.16.0"
+zentinel-modsec = "0.17.0"
+
+# The unicode map is written to a temporary file while the rules load
+tempfile = "3.12"
 
 # Async runtime
 tokio = { version = "1.40", features = ["full"] }
