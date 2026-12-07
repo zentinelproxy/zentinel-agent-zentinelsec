@@ -158,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.16.0.
+zentinel-modsec 0.17.0.
 
 ### Bundle
 
@@ -167,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.8.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.9.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -179,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.8.0
+VERSION=0.9.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -196,6 +196,31 @@ git clone https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 cd zentinel-agent-zentinelsec
 cargo build --release
 ```
+
+## Upgrading to 0.9.0
+
+0.9.0 is built on zentinel-modsec 0.17.0. Stock CRS passes 5,063 of 5,184
+regression cases, up from 5,060. Check these before upgrading:
+
+- **The agent loads ModSecurity's `unicode.mapping`** (code page 20127), as
+  ModSecurity's recommended configuration does, so `t:urlDecodeUni` decodes
+  `%u2019` to an apostrophe. The map is built into the agent and loaded before
+  your rule files, so a `SecUnicodeMapFile` in them replaces it.
+- **A `SecUnicodeMapFile` that cannot be loaded now fails the load.** It was
+  skipped before. A copy of `modsecurity.conf-recommended` has
+  `SecUnicodeMapFile unicode.mapping 20127`, which needs `unicode.mapping`
+  beside it (it comes with ModSecurity). If yours has that line without the
+  file, remove the line: the built-in map does the same.
+- `SecRuleUpdateActionById` now takes effect, and an update without a
+  disruptive action takes away the blocking of the rule it names (the agent
+  warns at load). `SecRuleUpdateActionById 949110 "nolog"` used to do
+  nothing; now 949110 no longer blocks.
+- `^` and `$` in `@rx` match at every line of a value, as in ModSecurity v3.
+- `@verifyCC`, `@verifySSN` and `@verifyCPF` now match, so negated ones no
+  longer match every value. A malformed `@validateByteRange` fails the load.
+
+See the zentinel-modsec
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0170---2026-12-07).
 
 ## Upgrading to 0.8.0
 
