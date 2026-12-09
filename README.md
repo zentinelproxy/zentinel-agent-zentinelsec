@@ -158,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.17.0.
+zentinel-modsec 0.18.0.
 
 ### Bundle
 
@@ -167,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.9.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.10.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -179,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.9.0
+VERSION=0.10.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -196,6 +196,28 @@ git clone https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 cd zentinel-agent-zentinelsec
 cargo build --release
 ```
+
+## Upgrading to 0.10.0
+
+0.10.0 is built on zentinel-modsec 0.18.0. Stock CRS passes 5,063 of 5,184
+regression cases, unchanged. Check these before upgrading:
+
+- **A JSON body that cannot be parsed in full is still inspected.** Every
+  complete value before the parse error goes into `ARGS_POST`, as in
+  ModSecurity v3, and `REQBODY_ERROR` is still set. Before, a parse error left
+  `ARGS_POST` empty, so a body cut short by
+  `SecRequestBodyLimitAction ProcessPartial`, or a document followed by other
+  data, reached no `ARGS` rule. Such requests can now match rules they did not
+  match before.
+- **A chain link inherits the `SecDefaultAction` of its starter's phase**, not
+  that of phase 2, transformations included. Rule files with different
+  defaults per phase can see chains match differently. CRS's defaults are the
+  same for every phase.
+- `log`, `nolog`, `auditlog` and `noauditlog` on chain links, and those of a
+  `SecAction`'s phase defaults, now apply, as in v3.
+
+See the zentinel-modsec
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0180---2026-12-09).
 
 ## Upgrading to 0.9.0
 
