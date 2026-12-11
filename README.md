@@ -158,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.18.0.
+zentinel-modsec 0.19.0.
 
 ### Bundle
 
@@ -167,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.10.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.11.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -179,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.10.0
+VERSION=0.11.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -196,6 +196,20 @@ git clone https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 cd zentinel-agent-zentinelsec
 cargo build --release
 ```
+
+## Upgrading to 0.11.0
+
+0.11.0 is built on zentinel-modsec 0.19.0. Stock CRS passes 5,063 of 5,184
+regression cases, unchanged. Check this before upgrading:
+
+- **`@within` finds the value anywhere in the list**, as ModSecurity v3 does,
+  and always matches an empty value. It compared whole space-separated words,
+  so `1.1` was not within `HTTP/1.0 HTTP/1.1` and an empty value was within
+  nothing. Rules of your own that use `@within` or `!@within` can match
+  differently; CRS's lists carry delimiters for this search.
+
+See the zentinel-modsec
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0190---2026-12-11).
 
 ## Upgrading to 0.10.0
 
