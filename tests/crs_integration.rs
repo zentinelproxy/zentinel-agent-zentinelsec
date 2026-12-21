@@ -194,7 +194,8 @@ fn crs_detects_attacks() {
 
 #[test]
 fn crs_detects_attacks_in_xml_bodies() {
-    // XML is flattened into ARGS, which is what stock CRS rules inspect.
+    // Since zentinel-modsec 0.20.0 XML is not in ARGS by default (as in
+    // ModSecurity v3); stock CRS still catches it through XML:/*.
     let Some(dir) = crs_dir() else { return };
     let e = engine(&dir);
     let xml: &[(&str, &[u8])] = &[

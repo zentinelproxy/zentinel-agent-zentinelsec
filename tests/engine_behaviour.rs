@@ -7,7 +7,8 @@
 //!
 //! These ran green across the 0.1.4 -> 0.2.0 bump, which changed chain
 //! evaluation (zentinel-modsec#18), and the 0.2.0 -> 0.3.0 bump, which added
-//! JSON body inspection (zentinel-modsec#24).
+//! JSON body inspection (zentinel-modsec#24). The XML tests at the end pin
+//! the 0.20.0 change that keeps XML out of `ARGS` by default (#189).
 
 use zentinel_modsec::ModSecurity;
 
@@ -126,4 +127,41 @@ fn an_empty_json_body_does_not_trip_the_body_error_rule() {
     let crs_200002 = "SecRuleEngine On\n\
         SecRule REQBODY_ERROR \"!@eq 0\" \"id:200002,phase:2,deny,status:400\"";
     assert!(!blocked_with_body(crs_200002, "application/json", b""));
+}
+
+/// The XML half of the 0.12.0 bump (zentinel-modsec 0.20.0, #189).
+///
+/// Until 0.19.0 the engine flattened every element and attribute of an XML
+/// body into `ARGS`, so a rule written only against `ARGS` saw XML too. Since
+/// 0.20.0 it does that only with `SecParseXmlIntoArgs On` (or `OnlyArgs`), as
+/// ModSecurity v3 does; by default the document is in `XML:` alone. These
+/// pin both sides so the next engine bump cannot move them unnoticed.
+const XML_SQLI: &[u8] = b"<order><q>1 UNION SELECT password FROM users</q></order>";
+
+#[test]
+fn an_args_only_rule_no_longer_sees_an_xml_body_by_default() {
+    assert!(!blocked_with_body(ARGS_SQLI, "application/xml", XML_SQLI));
+}
+
+#[test]
+fn sec_parse_xml_into_args_on_puts_xml_back_into_args() {
+    let rules = format!("SecParseXmlIntoArgs On\n{ARGS_SQLI}");
+    assert!(
+        blocked_with_body(&rules, "application/xml", XML_SQLI),
+        "with SecParseXmlIntoArgs On an ARGS rule must see the XML leaf"
+    );
+}
+
+/// What stock CRS reads: every CRS rule that inspects XML names `XML:/*` next
+/// to `ARGS`, so CRS keeps blocking XML bodies with the default.
+#[test]
+fn an_xml_target_rule_sees_the_xml_body_by_default() {
+    let rules = "SecRuleEngine On\n\
+        SecRule ARGS|XML:/* \"@detectSQLi\" \"id:942100,phase:2,deny,status:403\"";
+    assert!(blocked_with_body(rules, "application/xml", XML_SQLI));
+    assert!(!blocked_with_body(
+        rules,
+        "application/xml",
+        b"<order><q>laptop</q></order>"
+    ));
 }
