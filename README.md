@@ -158,7 +158,7 @@ cargo install --git https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 ```
 
 This installs the `zentinel-zentinelsec-agent` binary built from `main`, on
-zentinel-modsec 0.19.0.
+zentinel-modsec 0.20.0.
 
 ### Bundle
 
@@ -167,7 +167,7 @@ zentinel bundle install zentinelsec
 ```
 
 Installs the release pinned in the proxy's bundle lock (0.3.0 before Zentinel
-26.10_9, which does not run stock CRS, see Known limitations). 0.11.0 is the
+26.10_9, which does not run stock CRS, see Known limitations). 0.12.0 is the
 release to run.
 See the [bundle documentation](https://docs.zentinelproxy.io/deployment/bundle/).
 
@@ -179,7 +179,7 @@ ships `linux-x86_64`, `linux-aarch64` and `darwin-aarch64`, each with a
 CRS behind a real Zentinel) before it was published.
 
 ```bash
-VERSION=0.11.0
+VERSION=0.12.0
 PLATFORM=linux-x86_64   # or linux-aarch64, darwin-aarch64
 curl -fsSL -o zentinel-zentinelsec-agent.tar.gz \
   "https://github.com/zentinelproxy/zentinel-agent-zentinelsec/releases/download/v${VERSION}/zentinel-zentinelsec-agent-${VERSION}-${PLATFORM}.tar.gz"
@@ -196,6 +196,23 @@ git clone https://github.com/zentinelproxy/zentinel-agent-zentinelsec
 cd zentinel-agent-zentinelsec
 cargo build --release
 ```
+
+## Upgrading to 0.12.0
+
+0.12.0 is built on zentinel-modsec 0.20.0. Stock CRS passes 5,063 of 5,184
+regression cases, unchanged. Check this before upgrading:
+
+- **An XML request body is no longer in `ARGS` or `ARGS_NAMES`** unless the
+  rules say `SecParseXmlIntoArgs On` (or `OnlyArgs`), as in ModSecurity v3.
+  By default the document is only in `XML:/*` and `XML://@*`. Stock CRS names
+  `XML:/*` next to `ARGS` in every rule that reads XML, so it still blocks
+  attacks in XML bodies. A rule of your own that reads XML only through
+  `ARGS` no longer sees it: add `SecParseXmlIntoArgs On` to your rules, and
+  note that the argument names changed (`ARGS:xml.order.item`; attributes
+  are no longer arguments).
+
+See the zentinel-modsec
+[changelog](https://github.com/zentinelproxy/zentinel-modsec/blob/main/CHANGELOG.md#0200---2026-12-22).
 
 ## Upgrading to 0.11.0
 
